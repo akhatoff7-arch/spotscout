@@ -1,0 +1,1703 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SpotScout — Live Nearby Place Finder</title>
+
+  <!-- Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Leaflet 1.9.4 CSS -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    /* Hide scrollbars cleanly for horizontal pill bars */
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+
+    /* Subtle custom scrollbar for desktop results list */
+    .nice-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .nice-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .nice-scroll::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    .nice-scroll::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    /* Ensure Leaflet map fills its container properly */
+    #map {
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+
+    /* Custom Leaflet Popup styling */
+    .leaflet-popup-content-wrapper {
+      border-radius: 14px;
+      box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.2), 0 8px 10px -6px rgba(15, 23, 42, 0.1);
+      padding: 2px;
+      font-family: 'Inter', sans-serif;
+    }
+    .leaflet-popup-content {
+      margin: 10px 12px;
+      line-height: 1.4;
+    }
+
+    /* Pulse ring for center search pin */
+    @keyframes pulse-ring {
+      0% { transform: scale(0.8); opacity: 0.9; }
+      100% { transform: scale(2.2); opacity: 0; }
+    }
+    .center-pin-pulse::before {
+      content: '';
+      position: absolute;
+      inset: -4px;
+      border-radius: 9999px;
+      border: 2px solid #4f46e5;
+      animation: pulse-ring 1.8s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+    }
+
+    /* Smooth card entrance */
+    @keyframes fadeIn {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .animate-fade-in {
+      animation: fadeIn 0.2s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 font-sans antialiased h-screen flex flex-col overflow-hidden">
+
+  <!-- Top Navigation & Search Control Bar -->
+  <header class="bg-white border-b border-slate-200 z-30 shrink-0 shadow-sm">
+    <div class="max-w-[1600px] mx-auto px-3 sm:px-5 py-2.5">
+      <!-- Row 1: Brand + Status Pill + Search Controls + Settings & Saved -->
+      <div class="flex flex-col lg:flex-row lg:items-center gap-2.5">
+        <!-- Brand Header -->
+        <div class="flex items-center justify-between lg:justify-start gap-3 shrink-0">
+          <div class="flex items-center gap-2">
+            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-emerald-500 flex items-center justify-center shadow-sm">
+              <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 21s-6-5.686-6-10a6 6 0 1112 0c0 4.314-6 10-6 10z" />
+                <circle cx="12" cy="11" r="2.2" fill="currentColor" stroke="none" />
+              </svg>
+            </div>
+            <div class="leading-tight">
+              <div class="flex items-center gap-2">
+                <span class="text-lg font-extrabold tracking-tight text-slate-900">Spot<span class="text-indigo-600">Scout</span></span>
+                <button
+                  id="modeStatusPill"
+                  type="button"
+                  onclick="openSettingsModal()"
+                  class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition-colors"
+                >
+                  <span id="modeStatusDot" class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                  <span id="modeStatusText">Demo Mode (Add Key for Live)</span>
+                </button>
+              </div>
+              <span class="block text-[10px] font-medium text-slate-500 -mt-0.5">Live Nearby Place Finder</span>
+            </div>
+          </div>
+
+          <!-- Mobile Actions: Settings + Saved -->
+          <div class="flex items-center gap-1.5 lg:hidden">
+            <button
+              type="button"
+              onclick="openSettingsModal()"
+              class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200"
+              aria-label="Settings and API Key"
+            >
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+            <button
+              id="savedTabBtnMobile"
+              type="button"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-indigo-50 text-slate-700 border border-slate-200"
+            >
+              <svg class="w-3.5 h-3.5 text-rose-500" fill="currentColor" viewBox="0 0 24 24">
+                <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+              </svg>
+              <span id="savedCountMobile" class="px-1.5 rounded-full bg-indigo-600 text-white text-[10px] font-bold">0</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Search Controls Cluster -->
+        <div class="flex-1 grid grid-cols-1 sm:grid-cols-12 gap-2">
+          <!-- Location Input + GPS -->
+          <div class="sm:col-span-5 flex items-center gap-1.5">
+            <div class="relative flex-1">
+              <svg class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 21s-6-5.686-6-10a6 6 0 1112 0c0 4.314-6 10-6 10z" />
+                <circle cx="12" cy="11" r="2" />
+              </svg>
+              <input
+                id="locationInput"
+                type="text"
+                placeholder="City, ZIP, or address..."
+                value="Jamison, PA"
+                class="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition-all"
+              />
+            </div>
+            <button
+              id="geoBtn"
+              type="button"
+              title="Use My Location (GPS)"
+              class="px-2.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 text-xs font-semibold flex items-center gap-1.5 transition-colors shrink-0"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="3" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+              </svg>
+              <span class="hidden xl:inline">Use My Location</span>
+            </button>
+          </div>
+
+          <!-- Spec / Keyword Search Input -->
+          <div class="sm:col-span-4 relative">
+            <svg class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+            </svg>
+            <input
+              id="specInput"
+              type="text"
+              placeholder='Specs: "vegan", "wifi", "24/7", "pool"...'
+              class="w-full pl-9 pr-8 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 placeholder-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition-all"
+            />
+            <button
+              id="clearSpecBtn"
+              type="button"
+              aria-label="Clear spec search"
+              class="hidden absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70"
+            >
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+
+          <!-- Search Area Button -->
+          <div class="sm:col-span-3 flex items-center gap-2">
+            <button
+              id="searchAreaBtn"
+              type="button"
+              class="w-full px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white text-sm font-semibold shadow-sm transition-all flex items-center justify-center gap-1.5"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+              </svg>
+              Search Area
+            </button>
+          </div>
+        </div>
+
+        <!-- Desktop Settings & Saved Buttons -->
+        <div class="hidden lg:flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onclick="openSettingsModal()"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors border border-slate-200"
+          >
+            <svg class="w-4 h-4 text-slate-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+            Settings / API Key
+          </button>
+
+          <button
+            id="savedTabBtnDesktop"
+            type="button"
+            class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 transition-colors border border-slate-200"
+          >
+            <svg class="w-4 h-4 text-rose-500" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
+            </svg>
+            <span>Saved</span>
+            <span id="savedCountDesktop" class="inline-flex items-center justify-center min-w-[18px] h-4.5 px-1.5 rounded-full text-[10px] font-bold bg-indigo-600 text-white">0</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Row 2: Categories + Radius Slider + Quick Spec Chips -->
+      <div class="mt-2.5 pt-2 border-t border-slate-100 flex flex-col gap-2">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-2">
+          <!-- Category Pills -->
+          <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar" id="categoryTabs"></div>
+
+          <!-- Radius Slider (1 to 10 miles) -->
+          <div class="flex items-center gap-2 shrink-0 bg-slate-50 border border-slate-200 rounded-xl px-3 py-1">
+            <span class="text-[11px] font-bold text-slate-600 whitespace-nowrap">Radius:</span>
+            <input
+              id="radiusSlider"
+              type="range"
+              min="1"
+              max="10"
+              step="1"
+              value="3"
+              class="w-24 sm:w-28 accent-indigo-600 cursor-pointer"
+            />
+            <span id="radiusValueLabel" class="text-xs font-extrabold text-indigo-700 w-10 text-right">3 mi</span>
+          </div>
+        </div>
+
+        <!-- Quick Amenity / Spec Chips -->
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar" id="specChipsRow"></div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Mobile Map / List View Toggle -->
+  <div class="lg:hidden bg-white border-b border-slate-200 px-3 py-2 flex items-center gap-2 shrink-0">
+    <button
+      id="mobileMapToggle"
+      type="button"
+      class="flex-1 py-2 rounded-xl text-sm font-semibold transition-all bg-slate-100 text-slate-700 hover:bg-slate-200"
+    >
+      Map View
+    </button>
+    <button
+      id="mobileListToggle"
+      type="button"
+      class="flex-1 py-2 rounded-xl text-sm font-semibold transition-all bg-indigo-600 text-white shadow-sm"
+    >
+      List View (<span id="mobileListCount">0</span>)
+    </button>
+  </div>
+
+  <!-- Split-Screen Main Area: Left/Main Map + Right Results List -->
+  <main class="flex-1 flex flex-col lg:flex-row min-h-0 relative overflow-hidden">
+
+    <!-- Left / Main Panel: Interactive Leaflet Map -->
+    <section id="mapPanel" class="hidden lg:block flex-1 relative bg-slate-200 h-full min-h-[300px]">
+      <div id="map"></div>
+
+      <!-- Floating Map Pin Count Pill -->
+      <div class="absolute top-3 left-3 z-[400] bg-white/95 backdrop-blur-sm border border-slate-200 shadow-md rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-700 flex items-center gap-2 pointer-events-none">
+        <span class="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block"></span>
+        <span id="mapPillText">Showing 0 pins</span>
+      </div>
+
+      <!-- Floating "Search This Map Area" Button -->
+      <button
+        id="searchThisAreaBtn"
+        type="button"
+        class="hidden absolute top-3 left-1/2 -translate-x-1/2 z-[400] px-4 py-2 rounded-full bg-slate-900 hover:bg-indigo-600 text-white text-xs font-bold shadow-lg transition-all flex items-center gap-1.5"
+      >
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+        </svg>
+        Search This Map Area
+      </button>
+
+      <!-- Recenter Button -->
+      <button
+        id="recenterBtn"
+        type="button"
+        title="Recenter on search area"
+        class="absolute bottom-6 right-3 z-[400] p-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 shadow-md text-slate-700 transition-colors"
+      >
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="3" />
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+        </svg>
+      </button>
+    </section>
+
+    <!-- Right Panel: Ranked Results List -->
+    <section id="listPanel" class="w-full lg:w-[440px] xl:w-[470px] shrink-0 bg-slate-50 border-l border-slate-200 flex flex-col min-h-0 h-full">
+      <!-- Results Sub-header -->
+      <div class="px-4 py-2.5 bg-white border-b border-slate-200/80 flex items-center justify-between gap-2 shrink-0">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-bold text-slate-900 truncate">
+              <span id="resultsCount">0</span> <span id="resultsLabel">places found</span>
+            </h2>
+            <span id="activeViewBadge" class="hidden px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700">Saved Spots</span>
+          </div>
+          <p id="statusSubtitle" class="text-[11px] text-slate-500 truncate">Within 3 mi of Jamison, PA</p>
+        </div>
+
+        <select
+          id="sortSelect"
+          aria-label="Sort results"
+          class="px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+        >
+          <option value="best">Best Match</option>
+          <option value="distance">Closest</option>
+          <option value="name">Name A–Z</option>
+        </select>
+      </div>
+
+      <!-- Friendly Inline Error Banner (invalid key or network error) -->
+      <div id="errorBanner" class="hidden mx-3 mt-3 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5">
+        <svg class="w-4 h-4 text-rose-500 shrink-0 mt-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+        </svg>
+        <div class="flex-1">
+          <p id="errorText" class="font-medium"></p>
+          <div class="mt-2 flex flex-wrap gap-2">
+            <button type="button" onclick="openSettingsModal()" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold transition-colors">Open Settings</button>
+            <button type="button" onclick="fallbackToDemoMode()" class="px-2.5 py-1 rounded-lg bg-white border border-rose-300 text-rose-700 hover:bg-rose-100 font-semibold transition-colors">Use Demo Mode</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Demo Mode Info Strip (shown when no key is set) -->
+      <div id="demoNotice" class="mx-3 mt-3 p-2.5 rounded-xl bg-amber-50 border border-amber-200/80 text-amber-800 text-[11px] flex items-center justify-between gap-2">
+        <span>Showing sample spots near <strong>Jamison, PA</strong>. Add a free Geoapify key for live worldwide search.</span>
+        <button type="button" onclick="openSettingsModal()" class="px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold shrink-0">Add Key</button>
+      </div>
+
+      <!-- Scrollable Results List -->
+      <div id="resultsList" class="flex-1 overflow-y-auto nice-scroll p-3 space-y-2.5"></div>
+
+      <!-- Loading State -->
+      <div id="loadingOverlay" class="hidden flex-1 flex-col items-center justify-center p-8 text-center">
+        <div class="w-10 h-10 rounded-full border-4 border-indigo-200 border-t-indigo-600 animate-spin mb-3"></div>
+        <p class="text-sm font-bold text-slate-800" id="loadingTitle">Searching nearby places...</p>
+        <p class="text-xs text-slate-500 mt-1" id="loadingSubtitle">Querying Geoapify Places API</p>
+      </div>
+
+      <!-- Empty State -->
+      <div id="emptyState" class="hidden flex-1 flex-col items-center justify-center p-8 text-center">
+        <div class="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-3">
+          <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+          </svg>
+        </div>
+        <h3 class="text-sm font-bold text-slate-900" id="emptyTitle">No matching places found</h3>
+        <p class="text-xs text-slate-500 mt-1 max-w-xs" id="emptyDesc">
+          Try expanding the radius slider, clearing a spec chip, or switching categories.
+        </p>
+        <button
+          type="button"
+          onclick="clearFilters()"
+          class="mt-4 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition-colors"
+        >
+          Clear Spec Filters
+        </button>
+      </div>
+
+      <!-- Footer -->
+      <footer class="px-3.5 py-2 bg-white border-t border-slate-200 text-[10px] text-slate-500 leading-snug shrink-0 flex items-center justify-between gap-2">
+        <span>Powered by <strong>Leaflet</strong> + <strong>Geoapify API</strong>. API keys stay strictly in your browser.</span>
+      </footer>
+    </section>
+  </main>
+
+  <!-- Settings / API Key Modal -->
+  <div id="settingsModal" class="fixed inset-0 z-[1050] hidden items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-fade-in">
+      <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-extrabold text-slate-900">Settings / Geoapify API Key</h3>
+          <p class="text-[11px] text-slate-500">Connect to live worldwide place search</p>
+        </div>
+        <button
+          type="button"
+          onclick="closeSettingsModal()"
+          class="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-4">
+        <div class="p-3 rounded-xl bg-indigo-50 border border-indigo-100 text-xs text-indigo-900 leading-relaxed">
+          <p class="font-bold mb-1">How to get a free key:</p>
+          <p>Sign up at <a href="https://www.geoapify.com/" target="_blank" rel="noopener" class="underline font-semibold text-indigo-700">geoapify.com</a> and copy your API key. Free accounts include <strong>3,000 credits/day</strong> with no credit card required.</p>
+        </div>
+
+        <div>
+          <label for="apiKeyInput" class="block text-xs font-bold text-slate-700 mb-1.5">Geoapify API Key</label>
+          <input
+            id="apiKeyInput"
+            type="password"
+            placeholder="Paste your Geoapify API key here..."
+            class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-900 focus:outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500"
+          />
+          <p class="text-[10px] text-slate-500 mt-1.5">
+            🔒 Stored locally in your browser (<code>localStorage</code>) only. Never sent to any third-party server other than Geoapify.
+          </p>
+        </div>
+
+        <div id="testConnectionResult" class="hidden p-2.5 rounded-xl text-xs font-medium"></div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              onclick="testApiKeyConnection()"
+              class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition-colors"
+            >
+              Test Connection
+            </button>
+            <button
+              type="button"
+              onclick="clearApiKey()"
+              class="px-3 py-2 rounded-xl text-rose-600 hover:bg-rose-50 text-xs font-bold transition-colors"
+            >
+              Clear Key
+            </button>
+          </div>
+          <button
+            type="button"
+            onclick="saveApiKey()"
+            class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm transition-colors"
+          >
+            Save &amp; Go Live
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Place Detail Modal -->
+  <div id="detailModal" class="fixed inset-0 z-[1000] hidden items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto animate-fade-in">
+      <div id="detailModalContent"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-[1100] pointer-events-none opacity-0 transition-all duration-300 translate-y-3">
+    <div id="toastMessage" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-medium shadow-xl"></div>
+  </div>
+
+  <!-- Leaflet 1.9.4 JS -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+
+  <script>
+    /**
+     * SpotScout — Geoapify Places v2 + Leaflet 1.9.4 + Jamison, PA Demo Fallback
+     */
+
+    const DEFAULT_CENTER = {
+      lat: 40.2546,
+      lng: -75.0871,
+      label: "Jamison, PA"
+    };
+
+    const STORAGE_KEY_API = "spotscout_geoapify_key";
+    const STORAGE_KEY_SAVED = "spotscout_saved_places_v2";
+
+    // Categories mapped to exact Geoapify Places API v2 categories
+    const CATEGORIES = [
+      { id: "fitness", label: "Gyms & Fitness", icon: "💪", geoapify: "sport.fitness.fitness_centre", color: "#4f46e5" },
+      { id: "restaurant", label: "Restaurants", icon: "🍽️", geoapify: "catering.restaurant", color: "#e11d48" },
+      { id: "cafe", label: "Cafes & Coffee", icon: "☕", geoapify: "catering.cafe", color: "#d97706" },
+      { id: "fast_food", label: "Fast Food", icon: "🍔", geoapify: "catering.fast_food", color: "#ea580c" },
+      { id: "park", label: "Parks & Outdoors", icon: "🌳", geoapify: "leisure.park", color: "#059669" },
+      { id: "supermarket", label: "Supermarkets & Groceries", icon: "🛒", geoapify: "commercial.supermarket", color: "#0d9488" },
+      { id: "library", label: "Libraries & Study", icon: "📚", geoapify: "education.library", color: "#7c3aed" },
+      { id: "entertainment", label: "Entertainment", icon: "🎬", geoapify: "entertainment", color: "#db2777" }
+    ];
+
+    // Quick amenity / spec chips for match scoring
+    const SPEC_CHIPS = [
+      { id: "wheelchair", label: "Wheelchair Access", keywords: ["wheelchair", "accessible", "ada"] },
+      { id: "outdoor", label: "Outdoor Seating", keywords: ["outdoor", "patio", "terrace"] },
+      { id: "wifi", label: "Wi-Fi", keywords: ["wifi", "wi-fi", "internet"] },
+      { id: "24_7", label: "Open 24/7", keywords: ["24/7", "24 hour", "24-hour", "overnight"] },
+      { id: "vegan", label: "Vegan Options", keywords: ["vegan", "plant"] },
+      { id: "parking", label: "Free Parking", keywords: ["parking", "free parking", "lot"] }
+    ];
+
+    // Realistic fallback demo dataset around Jamison, PA
+    const DEMO_PLACES = [
+      {
+        id: "demo_gym_1",
+        name: "Bucks County Athletic Club",
+        categoryId: "fitness",
+        category: "Gyms & Fitness",
+        lat: 40.2562,
+        lng: -75.0835,
+        address: "1720 York Rd, Jamison, PA 18929",
+        opening_hours: "24/7",
+        phone: "(215) 555-0142",
+        website: "https://example.com/bucks-athletic",
+        tags: ["Open 24/7", "Free Parking", "Wheelchair Access", "Wi-Fi", "Pool"],
+        specs: ["24_7", "parking", "wheelchair", "wifi"]
+      },
+      {
+        id: "demo_gym_2",
+        name: "York Road Strength & Fitness",
+        categoryId: "fitness",
+        category: "Gyms & Fitness",
+        lat: 40.2468,
+        lng: -75.0912,
+        address: "2390 York Rd, Jamison, PA 18929",
+        opening_hours: "Mo-Fr 05:00-22:00; Sa-Su 07:00-20:00",
+        phone: "(215) 555-0188",
+        website: "https://example.com/york-strength",
+        tags: ["Free Parking", "Wheelchair Access", "Weights", "Cardio"],
+        specs: ["parking", "wheelchair"]
+      },
+      {
+        id: "demo_rest_1",
+        name: "Jamison Pour House",
+        categoryId: "restaurant",
+        category: "Restaurants",
+        lat: 40.2541,
+        lng: -75.0865,
+        address: "1708 York Rd, Jamison, PA 18929",
+        opening_hours: "Mo-Su 11:30-22:00",
+        phone: "(215) 555-0115",
+        website: "https://example.com/jamison-pour-house",
+        tags: ["Outdoor Seating", "Free Parking", "Vegan Options", "Wheelchair Access"],
+        specs: ["outdoor", "parking", "vegan", "wheelchair"]
+      },
+      {
+        id: "demo_rest_2",
+        name: "Pizzeria Bella Vita",
+        categoryId: "restaurant",
+        category: "Restaurants",
+        lat: 40.2598,
+        lng: -75.0820,
+        address: "2010 York Rd, Jamison, PA 18929",
+        opening_hours: "Tu-Su 11:00-21:30",
+        phone: "(215) 555-0164",
+        website: "https://example.com/bella-vita",
+        tags: ["Pizza", "Outdoor Seating", "Free Parking", "Vegan Options"],
+        specs: ["outdoor", "parking", "vegan"]
+      },
+      {
+        id: "demo_cafe_1",
+        name: "Warwick Roasters & Cafe",
+        categoryId: "cafe",
+        category: "Cafes & Coffee",
+        lat: 40.2528,
+        lng: -75.0904,
+        address: "1655 Almshouse Rd, Jamison, PA 18929",
+        opening_hours: "Mo-Su 06:30-19:00",
+        phone: "(215) 555-0193",
+        website: "https://example.com/warwick-roasters",
+        tags: ["Wi-Fi", "Outdoor Seating", "Vegan Options", "Free Parking"],
+        specs: ["wifi", "outdoor", "vegan", "parking"]
+      },
+      {
+        id: "demo_fast_1",
+        name: "Main Street Grill Express",
+        categoryId: "fast_food",
+        category: "Fast Food",
+        lat: 40.2495,
+        lng: -75.0842,
+        address: "1522 York Rd, Jamison, PA 18929",
+        opening_hours: "24/7",
+        phone: "(215) 555-0129",
+        website: "",
+        tags: ["Open 24/7", "Drive-Thru", "Free Parking", "Wheelchair Access"],
+        specs: ["24_7", "parking", "wheelchair"]
+      },
+      {
+        id: "demo_park_1",
+        name: "Warwick Township Community Park",
+        categoryId: "park",
+        category: "Parks & Outdoors",
+        lat: 40.2582,
+        lng: -75.0975,
+        address: "1733 Township Greene, Jamison, PA 18929",
+        opening_hours: "Sunrise to Sunset",
+        phone: "",
+        website: "",
+        tags: ["Free Parking", "Wheelchair Access", "Trails", "Playground"],
+        specs: ["parking", "wheelchair"]
+      },
+      {
+        id: "demo_market_1",
+        name: "Valley Fresh Market",
+        categoryId: "supermarket",
+        category: "Supermarkets & Groceries",
+        lat: 40.2435,
+        lng: -75.0888,
+        address: "2385 York Rd, Jamison, PA 18929",
+        opening_hours: "Mo-Su 07:00-22:00",
+        phone: "(215) 555-0177",
+        website: "https://example.com/valley-fresh",
+        tags: ["Free Parking", "Wheelchair Access", "Vegan Options", "Organic"],
+        specs: ["parking", "wheelchair", "vegan"]
+      },
+      {
+        id: "demo_lib_1",
+        name: "Warwick Community Library",
+        categoryId: "library",
+        category: "Libraries & Study",
+        lat: 40.2510,
+        lng: -75.0785,
+        address: "1740 Meetinghouse Rd, Jamison, PA 18929",
+        opening_hours: "Mo-Sa 09:00-20:00",
+        phone: "(215) 555-0131",
+        website: "https://example.com/warwick-library",
+        tags: ["Wi-Fi", "Wheelchair Access", "Free Parking", "Quiet Study"],
+        specs: ["wifi", "wheelchair", "parking"]
+      },
+      {
+        id: "demo_ent_1",
+        name: "Jamison Family Bowling & Arcade",
+        categoryId: "entertainment",
+        category: "Entertainment",
+        lat: 40.2640,
+        lng: -75.0790,
+        address: "2210 York Rd, Jamison, PA 18929",
+        opening_hours: "Mo-Su 11:00-23:00",
+        phone: "(215) 555-0150",
+        website: "https://example.com/jamison-arcade",
+        tags: ["Free Parking", "Wheelchair Access", "Wi-Fi", "Arcade"],
+        specs: ["parking", "wheelchair", "wifi"]
+      }
+    ];
+
+    // App State
+    function sanitizeApiKey(raw) {
+      if (!raw) return "";
+      return String(raw).trim().replace(/^["']+|["']+$/g, "").replace(/\s+/g, "");
+    }
+
+    function maskApiKey(key) {
+      const clean = sanitizeApiKey(key);
+      if (!clean) return "(none)";
+      if (clean.length <= 8) return "****";
+      return `${clean.slice(0, 4)}...${clean.slice(-4)}`;
+    }
+
+    function parseGeoapifyError(res, errBody, contextLabel) {
+      const serverMsg =
+        (errBody && (errBody.message || errBody.error || errBody.details)) ||
+        res.statusText ||
+        "Request rejected";
+      if (res.status === 401 || res.status === 403) {
+        return `Geoapify HTTP ${res.status}: ${serverMsg}. Check your API key in Settings. (${contextLabel})`;
+      }
+      return `Geoapify HTTP ${res.status}: ${serverMsg} (${contextLabel})`;
+    }
+
+    let state = {
+      apiKey: sanitizeApiKey(localStorage.getItem(STORAGE_KEY_API) || ""),
+      forceDemo: false,
+      proxyMode: false,
+      centerLat: DEFAULT_CENTER.lat,
+      centerLng: DEFAULT_CENTER.lng,
+      locationLabel: DEFAULT_CENTER.label,
+      radiusMiles: 3,
+      categoryId: "fitness",
+      specQuery: "",
+      selectedSpecs: [],
+      sortBy: "best",
+      showingSavedOnly: false,
+      rawPlaces: [],
+      filteredPlaces: [],
+      activePlaceId: null,
+      savedPlaces: JSON.parse(localStorage.getItem(STORAGE_KEY_SAVED) || "[]")
+    };
+
+    // Leaflet references
+    let map;
+    let tileLayer;
+    let centerMarker;
+    let radiusCircle;
+    let markersLayer;
+    let markerMap = new Map();
+    let ignoreNextMoveEnd = true;
+
+    // Helpers
+    let toastTimer;
+    function showToast(msg) {
+      const toast = document.getElementById("toast");
+      document.getElementById("toastMessage").textContent = msg;
+      toast.classList.remove("opacity-0", "translate-y-3");
+      toast.classList.add("opacity-100", "translate-y-0");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toast.classList.add("opacity-0", "translate-y-3");
+        toast.classList.remove("opacity-100", "translate-y-0");
+      }, 2500);
+    }
+
+    function milesToMeters(miles) {
+      return Math.round(miles * 1609.34);
+    }
+
+    function haversineMiles(lat1, lon1, lat2, lon2) {
+      const R = 3958.8;
+      const toRad = d => (d * Math.PI) / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function getCategoryMeta(catId) {
+      return CATEGORIES.find(c => c.id === catId) || CATEGORIES[0];
+    }
+
+    function isLiveMode() {
+      return !state.forceDemo && (Boolean(state.apiKey) || state.proxyMode);
+    }
+
+    function updateModeStatusUI() {
+      const pill = document.getElementById("modeStatusPill");
+      const dot = document.getElementById("modeStatusDot");
+      const text = document.getElementById("modeStatusText");
+      const demoNotice = document.getElementById("demoNotice");
+
+      if (!state.forceDemo && state.apiKey) {
+        pill.className = "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors";
+        dot.className = "w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse";
+        text.textContent = "Live (Geoapify Key)";
+        demoNotice.classList.add("hidden");
+      } else if (!state.forceDemo && state.proxyMode) {
+        pill.className = "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 transition-colors";
+        dot.className = "w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse";
+        text.textContent = "Live (Netlify Proxy)";
+        demoNotice.classList.add("hidden");
+      } else {
+        pill.className = "inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 transition-colors";
+        dot.className = "w-1.5 h-1.5 rounded-full bg-amber-500";
+        text.textContent = "Demo Mode (Add Key or Deploy)";
+        demoNotice.classList.remove("hidden");
+      }
+    }
+
+    // Initialize Leaflet Map with CARTO Voyager tiles
+    function initMap() {
+      map = L.map("map", {
+        center: [state.centerLat, state.centerLng],
+        zoom: 13,
+        zoomControl: true
+      });
+
+      updateMapTiles();
+      markersLayer = L.layerGroup().addTo(map);
+      updateCenterOverlay(true);
+
+      map.on("moveend", () => {
+        if (ignoreNextMoveEnd) {
+          ignoreNextMoveEnd = false;
+          return;
+        }
+        const c = map.getCenter();
+        const moved = haversineMiles(state.centerLat, state.centerLng, c.lat, c.lng);
+        if (moved > 0.35 && !state.showingSavedOnly) {
+          document.getElementById("searchThisAreaBtn").classList.remove("hidden");
+        }
+      });
+    }
+
+    function updateMapTiles() {
+      if (tileLayer) map.removeLayer(tileLayer);
+
+      const osmFallback = () => {
+        if (tileLayer) map.removeLayer(tileLayer);
+        tileLayer = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          maxZoom: 19,
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'
+        }).addTo(map);
+      };
+
+      const cleanKey = sanitizeApiKey(state.apiKey);
+      if (cleanKey && !state.forceDemo) {
+        let fellBack = false;
+        tileLayer = L.tileLayer(
+          `https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=${encodeURIComponent(cleanKey)}`,
+          {
+            maxZoom: 20,
+            attribution: 'Powered by <a href="https://www.geoapify.com/" target="_blank" rel="noopener">Geoapify</a> | &copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors'
+          }
+        ).addTo(map);
+
+        tileLayer.on("tileerror", () => {
+          if (!fellBack) {
+            fellBack = true;
+            osmFallback();
+          }
+        });
+      } else {
+        osmFallback();
+      }
+    }
+
+    function normalizeGeoapifyPlace(feature, catMeta) {
+      const p = feature.properties || {};
+      const coords = feature.geometry?.coordinates || [];
+      const lng = p.lon ?? coords[0];
+      const lat = p.lat ?? coords[1];
+      if (!lat || !lng) return null;
+
+      const name = p.name || p.address_line1 || "Unnamed Place";
+      const raw = p.datasource?.raw || {};
+      const tags = [];
+      const specs = [];
+
+      // Extract amenities/specs from Geoapify properties + raw OSM tags
+      if (p.facilities?.wheelchair || raw.wheelchair === "yes") {
+        tags.push("Wheelchair Access");
+        specs.push("wheelchair");
+      }
+      if (raw.outdoor_seating === "yes" || p.facilities?.outdoor_seating) {
+        tags.push("Outdoor Seating");
+        specs.push("outdoor");
+      }
+      if (raw.internet_access === "wlan" || raw.internet_access === "yes" || p.facilities?.internet_access) {
+        tags.push("Wi-Fi");
+        specs.push("wifi");
+      }
+      const hours = p.opening_hours || raw.opening_hours || "";
+      if (hours.toLowerCase().includes("24/7")) {
+        tags.push("Open 24/7");
+        specs.push("24_7");
+      }
+      if (raw["diet:vegan"] === "yes" || (raw.cuisine || "").toLowerCase().includes("vegan")) {
+        tags.push("Vegan Options");
+        specs.push("vegan");
+      }
+      if (raw.parking === "yes" || raw.parking_fee === "no" || raw.fee === "no") {
+        tags.push("Free Parking");
+        specs.push("parking");
+      }
+      if (raw.cuisine) {
+        raw.cuisine.split(";").slice(0, 2).forEach(c => {
+          const clean = c.trim().replace(/_/g, " ");
+          if (clean) tags.push(clean.charAt(0).toUpperCase() + clean.slice(1));
+        });
+      }
+
+      return {
+        id: p.place_id || `geo_${lat}_${lng}`,
+        name,
+        categoryId: catMeta.id,
+        category: catMeta.label,
+        color: catMeta.color,
+        lat,
+        lng,
+        address: p.formatted || p.address_line2 || "",
+        opening_hours: hours,
+        phone: p.contact?.phone || raw.phone || raw["contact:phone"] || "",
+        website: p.website || raw.website || raw["contact:website"] || "",
+        tags: [...new Set(tags)],
+        specs: [...new Set(specs)]
+      };
+    }
+
+    function updateCenterOverlay(fitView = false) {
+      if (!map) return;
+
+      if (centerMarker) map.removeLayer(centerMarker);
+      if (radiusCircle) map.removeLayer(radiusCircle);
+
+      const centerIcon = L.divIcon({
+        className: "",
+        html: `<div class="relative flex items-center justify-center w-4 h-4"><div class="center-pin-pulse absolute inset-0 rounded-full"></div><div class="w-3.5 h-3.5 rounded-full bg-indigo-600 border-2 border-white shadow"></div></div>`,
+        iconSize: [16, 16],
+        iconAnchor: [8, 8]
+      });
+
+      centerMarker = L.marker([state.centerLat, state.centerLng], {
+        icon: centerIcon,
+        zIndexOffset: 600
+      }).addTo(map);
+
+      radiusCircle = L.circle([state.centerLat, state.centerLng], {
+        radius: milesToMeters(state.radiusMiles),
+        color: "#4f46e5",
+        weight: 1.5,
+        fillColor: "#6366f1",
+        fillOpacity: 0.08
+      }).addTo(map);
+
+      if (fitView) {
+        ignoreNextMoveEnd = true;
+        map.fitBounds(radiusCircle.getBounds(), { padding: [24, 24] });
+      }
+      document.getElementById("searchThisAreaBtn").classList.add("hidden");
+    }
+
+    async function loadPlacesForCurrentState() {
+      const errorBanner = document.getElementById("errorBanner");
+      errorBanner.classList.add("hidden");
+
+      const catMeta = getCategoryMeta(state.categoryId);
+
+      // Explicit Demo Mode fallback
+      if (state.forceDemo) {
+        state.rawPlaces = DEMO_PLACES
+          .filter(p => p.categoryId === state.categoryId)
+          .map(p => ({ ...p, color: catMeta.color }));
+        applyFiltersAndRender();
+        return;
+      }
+
+      const cleanKey = sanitizeApiKey(state.apiKey);
+      const radiusMeters = Math.min(50000, milesToMeters(state.radiusMiles));
+      const baseParams = new URLSearchParams({
+        categories: catMeta.geoapify,
+        filter: `circle:${state.centerLng},${state.centerLat},${radiusMeters}`,
+        bias: `proximity:${state.centerLng},${state.centerLat}`,
+        limit: "25"
+      });
+
+      setLoadingState(true, `Searching ${catMeta.label}...`, `Within ${state.radiusMiles} mi of ${state.locationLabel}`);
+
+      try {
+        let res;
+        let contextLabel = `categories=${catMeta.geoapify}, radius=${radiusMeters}m`;
+
+        if (cleanKey) {
+          const directParams = new URLSearchParams(baseParams);
+          directParams.set("apiKey", cleanKey);
+          contextLabel = `categories=${catMeta.geoapify}, radius=${radiusMeters}m, key=${maskApiKey(cleanKey)}`;
+          res = await fetch(`https://api.geoapify.com/v2/places?${directParams.toString()}`);
+        } else {
+          res = await fetch(`/.netlify/functions/places?${baseParams.toString()}`);
+        }
+
+        if (!res.ok) {
+          if (!cleanKey) {
+            state.proxyMode = false;
+            updateModeStatusUI();
+            setLoadingState(false);
+            state.rawPlaces = DEMO_PLACES
+              .filter(p => p.categoryId === state.categoryId)
+              .map(p => ({ ...p, color: catMeta.color }));
+            applyFiltersAndRender();
+            return;
+          }
+          let errBody = null;
+          try { errBody = await res.json(); } catch (_) { errBody = null; }
+          throw new Error(parseGeoapifyError(res, errBody, contextLabel));
+        }
+
+        const data = await res.json();
+        if (!cleanKey) {
+          state.proxyMode = true;
+          updateModeStatusUI();
+        }
+
+        state.rawPlaces = (data.features || [])
+          .map(f => normalizeGeoapifyPlace(f, catMeta))
+          .filter(Boolean);
+
+        setLoadingState(false);
+        applyFiltersAndRender();
+      } catch (err) {
+        setLoadingState(false);
+        if (!cleanKey) {
+          state.proxyMode = false;
+          updateModeStatusUI();
+          state.rawPlaces = DEMO_PLACES
+            .filter(p => p.categoryId === state.categoryId)
+            .map(p => ({ ...p, color: catMeta.color }));
+          applyFiltersAndRender();
+          return;
+        }
+        document.getElementById("errorText").textContent = err.message;
+        errorBanner.classList.remove("hidden");
+      }
+    }
+
+    // Geocoding (Direct Geoapify Key -> Netlify Proxy -> Demo Notice)
+    async function geocodeAndSearch(query) {
+      const trimmed = query.trim();
+      if (!trimmed) {
+        loadPlacesForCurrentState();
+        return;
+      }
+
+      if (state.forceDemo) {
+        showToast("Demo Mode shows sample spots around Jamison, PA. Add a Geoapify key or deploy to Netlify for worldwide search!");
+        loadPlacesForCurrentState();
+        return;
+      }
+
+      const cleanKey = sanitizeApiKey(state.apiKey);
+      const baseParams = new URLSearchParams({ text: trimmed, limit: "1" });
+      setLoadingState(true, "Finding location...", `Geocoding "${trimmed}"`);
+
+      try {
+        let res;
+        let contextLabel = `query="${trimmed}"`;
+
+        if (cleanKey) {
+          const directParams = new URLSearchParams(baseParams);
+          directParams.set("apiKey", cleanKey);
+          contextLabel = `query="${trimmed}", key=${maskApiKey(cleanKey)}`;
+          res = await fetch(`https://api.geoapify.com/v1/geocode/search?${directParams.toString()}`);
+        } else {
+          res = await fetch(`/.netlify/functions/geocode?${baseParams.toString()}`);
+        }
+
+        if (!res.ok) {
+          if (!cleanKey) {
+            state.proxyMode = false;
+            updateModeStatusUI();
+            setLoadingState(false);
+            showToast("Demo Mode shows sample spots around Jamison, PA. Deploy to Netlify or add a key for live search!");
+            loadPlacesForCurrentState();
+            return;
+          }
+          let errBody = null;
+          try { errBody = await res.json(); } catch (_) { errBody = null; }
+          throw new Error(parseGeoapifyError(res, errBody, contextLabel));
+        }
+
+        const data = await res.json();
+        if (!cleanKey) {
+          state.proxyMode = true;
+          updateModeStatusUI();
+        }
+
+        if (!data.features || data.features.length === 0) {
+          setLoadingState(false);
+          showToast(`No location found for "${trimmed}".`);
+          return;
+        }
+
+        const props = data.features[0].properties;
+        state.centerLat = props.lat;
+        state.centerLng = props.lon;
+        state.locationLabel = props.city && props.state
+          ? `${props.city}, ${props.state_code || props.state}`
+          : props.formatted.split(",").slice(0, 2).join(", ");
+        document.getElementById("locationInput").value = state.locationLabel;
+
+        updateCenterOverlay(true);
+        await loadPlacesForCurrentState();
+      } catch (err) {
+        setLoadingState(false);
+        if (!cleanKey) {
+          state.proxyMode = false;
+          updateModeStatusUI();
+          showToast("Demo Mode active — deploy to Netlify or add a Geoapify key for worldwide search.");
+          loadPlacesForCurrentState();
+          return;
+        }
+        document.getElementById("errorText").textContent = err.message;
+        document.getElementById("errorBanner").classList.remove("hidden");
+      }
+    }
+
+    function useMyLocation() {
+      if (!navigator.geolocation) {
+        showToast("Geolocation is not supported by your browser.");
+        return;
+      }
+      setLoadingState(true, "Getting your GPS location...", "Allow location access when prompted");
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          state.centerLat = pos.coords.latitude;
+          state.centerLng = pos.coords.longitude;
+          state.locationLabel = "My Current Location";
+          document.getElementById("locationInput").value = state.locationLabel;
+          updateCenterOverlay(true);
+          loadPlacesForCurrentState();
+        },
+        () => {
+          setLoadingState(false);
+          showToast("Location access denied or unavailable.");
+        },
+        { enableHighAccuracy: false, timeout: 10000 }
+      );
+    }
+
+    // Scoring & Filtering
+    function evaluatePlace(place) {
+      const matchedSpecs = [];
+      const tokens = state.specQuery
+        .toLowerCase()
+        .replace(/[^\w\s/-]/g, " ")
+        .split(/\s+/)
+        .filter(Boolean);
+
+      let chipHits = 0;
+      state.selectedSpecs.forEach(specId => {
+        if ((place.specs || []).includes(specId)) {
+          chipHits++;
+          const chip = SPEC_CHIPS.find(c => c.id === specId);
+          if (chip) matchedSpecs.push(chip.label);
+        }
+      });
+
+      const searchable = [place.name, place.category, place.address, (place.tags || []).join(" ")].join(" ").toLowerCase();
+      let tokenHits = 0;
+      tokens.forEach(tok => {
+        let hit = searchable.includes(tok);
+        SPEC_CHIPS.forEach(chip => {
+          if (chip.keywords.some(kw => kw.includes(tok) || tok.includes(kw)) && (place.specs || []).includes(chip.id)) {
+            hit = true;
+            if (!matchedSpecs.includes(chip.label)) matchedSpecs.push(chip.label);
+          }
+        });
+        if (hit) tokenHits++;
+      });
+
+      if (tokens.length > 0 && tokenHits === 0) return null;
+      if (state.selectedSpecs.length > 0 && chipHits === 0) return null;
+
+      const distance = haversineMiles(state.centerLat, state.centerLng, place.lat, place.lng);
+      const totalReqs = state.selectedSpecs.length + tokens.length;
+      const distScore = Math.max(0, 1 - distance / Math.max(state.radiusMiles, 1));
+
+      let matchPercent;
+      if (totalReqs > 0) {
+        const specRatio = (chipHits + tokenHits) / totalReqs;
+        matchPercent = Math.round(Math.min(100, specRatio * 80 + distScore * 20));
+      } else {
+        matchPercent = Math.round(Math.min(99, 68 + distScore * 20 + Math.min(12, (place.tags || []).length * 3)));
+      }
+
+      return { ...place, distance, matchPercent, matchedSpecs };
+    }
+
+    function applyFiltersAndRender() {
+      const source = state.showingSavedOnly ? state.savedPlaces : state.rawPlaces;
+      const evaluated = source.map(evaluatePlace).filter(Boolean);
+
+      evaluated.sort((a, b) => {
+        if (state.sortBy === "distance") return a.distance - b.distance;
+        if (state.sortBy === "name") return a.name.localeCompare(b.name);
+        return b.matchPercent - a.matchPercent || a.distance - b.distance;
+      });
+
+      state.filteredPlaces = evaluated;
+      renderResultsList();
+      renderMapPins();
+      updateCountsUI();
+    }
+
+    function updateCountsUI() {
+      const n = state.filteredPlaces.length;
+      document.getElementById("resultsCount").textContent = n;
+      document.getElementById("resultsLabel").textContent = n === 1 ? "place found" : "places found";
+      document.getElementById("mobileListCount").textContent = n;
+      document.getElementById("mapPillText").textContent = `Showing ${n} pin${n === 1 ? "" : "s"}`;
+      document.getElementById("statusSubtitle").textContent = state.showingSavedOnly
+        ? "Bookmarked in your browser"
+        : `Within ${state.radiusMiles} mi of ${state.locationLabel}`;
+
+      const savedCount = state.savedPlaces.length;
+      document.getElementById("savedCountDesktop").textContent = savedCount;
+      document.getElementById("savedCountMobile").textContent = savedCount;
+    }
+
+    function setLoadingState(isLoading, title = "", subtitle = "") {
+      const overlay = document.getElementById("loadingOverlay");
+      const list = document.getElementById("resultsList");
+      const empty = document.getElementById("emptyState");
+      if (isLoading) {
+        document.getElementById("loadingTitle").textContent = title;
+        document.getElementById("loadingSubtitle").textContent = subtitle;
+        overlay.classList.remove("hidden");
+        overlay.classList.add("flex");
+        list.classList.add("hidden");
+        empty.classList.add("hidden");
+      } else {
+        overlay.classList.add("hidden");
+        overlay.classList.remove("flex");
+        list.classList.remove("hidden");
+      }
+    }
+
+    // Bookmarks
+    function isSaved(id) {
+      return state.savedPlaces.some(p => p.id === id);
+    }
+
+    function toggleSavePlace(placeId, event) {
+      if (event) event.stopPropagation();
+      const idx = state.savedPlaces.findIndex(p => p.id === placeId);
+      if (idx === -1) {
+        const place = state.rawPlaces.find(p => p.id === placeId) || state.filteredPlaces.find(p => p.id === placeId);
+        if (place) {
+          state.savedPlaces.push(place);
+          showToast(`Saved "${place.name}"`);
+        }
+      } else {
+        const removed = state.savedPlaces[idx];
+        state.savedPlaces.splice(idx, 1);
+        showToast(`Removed "${removed.name}"`);
+      }
+      localStorage.setItem(STORAGE_KEY_SAVED, JSON.stringify(state.savedPlaces));
+      updateCountsUI();
+      renderResultsList();
+    }
+
+    // Render Cards
+    function renderResultsList() {
+      const list = document.getElementById("resultsList");
+      const empty = document.getElementById("emptyState");
+
+      if (state.filteredPlaces.length === 0) {
+        list.innerHTML = "";
+        list.classList.add("hidden");
+        empty.classList.remove("hidden");
+        empty.classList.add("flex");
+        document.getElementById("emptyTitle").textContent = state.showingSavedOnly ? "No saved spots yet" : "No matching places found";
+        document.getElementById("emptyDesc").textContent = state.showingSavedOnly
+          ? "Click the heart icon on any place card to save it here."
+          : "Try expanding the radius slider, clearing a spec chip, or switching categories.";
+        return;
+      }
+
+      empty.classList.add("hidden");
+      empty.classList.remove("flex");
+      list.classList.remove("hidden");
+
+      list.innerHTML = state.filteredPlaces.map(place => {
+        const active = place.id === state.activePlaceId;
+        const saved = isSaved(place.id);
+        const color = place.color || getCategoryMeta(place.categoryId).color;
+        const matchStyle = place.matchPercent >= 85
+          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+          : place.matchPercent >= 65
+          ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+          : "bg-slate-100 text-slate-600 border-slate-200";
+
+        return `
+          <article
+            id="card-${place.id}"
+            onclick="focusPlace('${place.id}')"
+            class="animate-fade-in cursor-pointer bg-white rounded-2xl p-3.5 border transition-all duration-150 ${
+              active ? "border-indigo-500 ring-2 ring-indigo-500/20 shadow-md" : "border-slate-200 hover:border-indigo-300 shadow-sm hover:shadow"
+            }"
+          >
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold text-white" style="background-color:${color}">${place.category}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${matchStyle}">${place.matchPercent}% Match</span>
+                </div>
+                <h3 class="text-sm font-bold text-slate-900 leading-snug truncate">${place.name}</h3>
+                <p class="text-[11px] text-slate-500 mt-0.5 truncate">${place.distance.toFixed(2)} mi away${place.address ? ` · ${place.address}` : ""}</p>
+              </div>
+              <button
+                type="button"
+                onclick="toggleSavePlace('${place.id}', event)"
+                aria-label="${saved ? 'Remove bookmark' : 'Save place'}"
+                class="p-1.5 rounded-xl hover:bg-rose-50 transition-colors shrink-0"
+              >
+                <svg class="w-4 h-4 ${saved ? 'text-rose-500 fill-current' : 'text-slate-300 hover:text-rose-400'}" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4.318 6.318a4.5 4.5 0 000 6.364L12 20.364l7.682-7.682a4.5 4.5 0 00-6.364-6.364L12 7.636l-1.318-1.318a4.5 4.5 0 00-6.364 0z" />
+                </svg>
+              </button>
+            </div>
+
+            ${place.tags && place.tags.length > 0 ? `
+              <div class="mt-2 flex flex-wrap gap-1">
+                ${place.tags.slice(0, 4).map(tag => {
+                  const isMatched = place.matchedSpecs.includes(tag);
+                  return `<span class="px-2 py-0.5 rounded-md text-[10px] font-medium ${isMatched ? "bg-emerald-100 text-emerald-800 border border-emerald-200" : "bg-slate-100 text-slate-600"}">${isMatched ? "✓ " : ""}${tag}</span>`;
+                }).join("")}
+              </div>
+            ` : ""}
+
+            <div class="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px]">
+              <span class="text-slate-500 truncate max-w-[65%]">${place.opening_hours ? `🕒 ${place.opening_hours}` : "Hours not listed"}</span>
+              <button type="button" onclick="event.stopPropagation(); openDetailModal('${place.id}')" class="font-bold text-indigo-600 hover:text-indigo-800 shrink-0">Details →</button>
+            </div>
+          </article>
+        `;
+      }).join("");
+    }
+
+    // Render Map Pins
+    function renderMapPins() {
+      markersLayer.clearLayers();
+      markerMap.clear();
+
+      state.filteredPlaces.forEach(place => {
+        const color = place.color || getCategoryMeta(place.categoryId).color;
+        const isActive = place.id === state.activePlaceId;
+
+        const icon = L.divIcon({
+          className: "",
+          html: `<div style="background-color:${color};width:${isActive ? 30 : 22}px;height:${isActive ? 30 : 22}px;border:2.5px solid #fff;border-radius:9999px;box-shadow:0 3px 10px rgba(15,23,42,0.3);display:flex;align-items:center;justify-content:center;"><div style="width:6px;height:6px;border-radius:9999px;background:#fff;"></div></div>`,
+          iconSize: isActive ? [30, 30] : [22, 22],
+          iconAnchor: isActive ? [15, 15] : [11, 11],
+          popupAnchor: [0, -12]
+        });
+
+        const marker = L.marker([place.lat, place.lng], { icon, zIndexOffset: isActive ? 500 : 0 }).addTo(markersLayer);
+        marker.bindPopup(`
+          <div class="min-w-[180px]">
+            <div class="text-[10px] font-bold uppercase tracking-wide" style="color:${color}">${place.category} · ${place.matchPercent}% Match</div>
+            <div class="text-sm font-bold text-slate-900 mt-0.5">${place.name}</div>
+            <div class="text-xs text-slate-500 mt-0.5">${place.distance.toFixed(2)} mi away</div>
+            <button type="button" onclick="openDetailModal('${place.id}')" class="mt-2 w-full py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">View Details</button>
+          </div>
+        `);
+
+        marker.on("click", () => {
+          state.activePlaceId = place.id;
+          renderResultsList();
+          const card = document.getElementById(`card-${place.id}`);
+          if (card) card.scrollIntoView({ behavior: "smooth", block: "center" });
+        });
+
+        markerMap.set(place.id, marker);
+      });
+    }
+
+    function focusPlace(placeId) {
+      const place = state.filteredPlaces.find(p => p.id === placeId);
+      if (!place) return;
+      state.activePlaceId = placeId;
+      renderResultsList();
+      renderMapPins();
+
+      if (window.innerWidth < 1024) switchMobileView("map");
+      ignoreNextMoveEnd = true;
+      map.flyTo([place.lat, place.lng], Math.max(map.getZoom(), 15), { duration: 0.6 });
+      setTimeout(() => {
+        const m = markerMap.get(placeId);
+        if (m) m.openPopup();
+      }, 350);
+    }
+
+    // Detail Modal
+    function openDetailModal(placeId) {
+      const place = state.filteredPlaces.find(p => p.id === placeId) || state.savedPlaces.find(p => p.id === placeId);
+      if (!place) return;
+      const saved = isSaved(place.id);
+      const color = place.color || getCategoryMeta(place.categoryId).color;
+      const directionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${place.lat},${place.lng}`;
+
+      document.getElementById("detailModalContent").innerHTML = `
+        <div class="p-5 sm:p-6">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <div class="flex items-center gap-2 mb-1.5">
+                <span class="px-2.5 py-0.5 rounded-full text-xs font-bold text-white" style="background-color:${color}">${place.category}</span>
+                ${place.matchPercent !== undefined ? `<span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">${place.matchPercent}% Match</span>` : ""}
+              </div>
+              <h3 class="text-xl font-extrabold text-slate-900 leading-tight">${place.name}</h3>
+              <p class="text-xs text-slate-500 mt-1">${place.distance !== undefined ? `${place.distance.toFixed(2)} miles away` : "Saved spot"}</p>
+            </div>
+            <button type="button" onclick="closeDetailModal()" class="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+          </div>
+
+          <div class="mt-4 space-y-2.5 text-sm">
+            ${place.address ? `<div class="flex items-start gap-2.5 text-slate-700"><span>📍</span><span>${place.address}</span></div>` : ""}
+            ${place.opening_hours ? `<div class="flex items-start gap-2.5 text-slate-700"><span>🕒</span><span>${place.opening_hours}</span></div>` : ""}
+            ${place.phone ? `<div class="flex items-start gap-2.5 text-slate-700"><span>📞</span><a href="tel:${place.phone}" class="text-indigo-600 hover:underline font-medium">${place.phone}</a></div>` : ""}
+            ${place.website ? `<div class="flex items-start gap-2.5 text-slate-700 min-w-0"><span>🌐</span><a href="${place.website.startsWith('http') ? place.website : 'https://' + place.website}" target="_blank" rel="noopener" class="text-indigo-600 hover:underline font-medium truncate">${place.website}</a></div>` : ""}
+          </div>
+
+          ${place.tags && place.tags.length > 0 ? `
+            <div class="mt-4 pt-4 border-t border-slate-100">
+              <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-2">Matched Specs &amp; Amenities</p>
+              <div class="flex flex-wrap gap-1.5">
+                ${place.tags.map(tag => `<span class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-medium">${tag}</span>`).join("")}
+              </div>
+            </div>
+          ` : ""}
+
+          <div class="mt-5 pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <a href="${directionsUrl}" target="_blank" rel="noopener" class="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-colors">Directions on Map</a>
+            <button type="button" onclick="toggleSavePlace('${place.id}'); openDetailModal('${place.id}')" class="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border text-xs font-bold transition-colors ${saved ? "bg-rose-50 text-rose-600 border-rose-200 hover:bg-rose-100" : "bg-white text-slate-700 border-slate-200 hover:border-rose-300 hover:text-rose-600"}">${saved ? "♥ Saved" : "♡ Save Spot"}</button>
+          </div>
+        </div>
+      `;
+
+      const modal = document.getElementById("detailModal");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+
+    function closeDetailModal() {
+      const modal = document.getElementById("detailModal");
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+
+    // Settings / API Key Modal
+    function openSettingsModal() {
+      document.getElementById("apiKeyInput").value = state.apiKey;
+      document.getElementById("testConnectionResult").classList.add("hidden");
+      const modal = document.getElementById("settingsModal");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+    }
+
+    function closeSettingsModal() {
+      const modal = document.getElementById("settingsModal");
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    }
+
+    function saveApiKey() {
+      const key = sanitizeApiKey(document.getElementById("apiKeyInput").value);
+      state.apiKey = key;
+      state.forceDemo = false;
+      if (key) {
+        localStorage.setItem(STORAGE_KEY_API, key);
+        showToast("Geoapify API key saved! Switching to Live Mode.");
+      } else {
+        localStorage.removeItem(STORAGE_KEY_API);
+        showToast("API key cleared. Using Demo Mode.");
+      }
+      updateModeStatusUI();
+      updateMapTiles();
+      closeSettingsModal();
+      loadPlacesForCurrentState();
+    }
+
+    function clearApiKey() {
+      document.getElementById("apiKeyInput").value = "";
+      state.apiKey = "";
+      state.forceDemo = false;
+      localStorage.removeItem(STORAGE_KEY_API);
+      updateModeStatusUI();
+      updateMapTiles();
+      const box = document.getElementById("testConnectionResult");
+      box.className = "p-2.5 rounded-xl text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200";
+      box.textContent = "API key cleared. App is now in Demo Mode.";
+      box.classList.remove("hidden");
+      loadPlacesForCurrentState();
+    }
+
+    async function testApiKeyConnection() {
+      const key = sanitizeApiKey(document.getElementById("apiKeyInput").value);
+      const box = document.getElementById("testConnectionResult");
+      if (!key) {
+        box.className = "p-2.5 rounded-xl text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200";
+        box.textContent = "Please paste a Geoapify API key first.";
+        box.classList.remove("hidden");
+        return;
+      }
+
+      box.className = "p-2.5 rounded-xl text-xs font-medium bg-slate-100 text-slate-700";
+      box.textContent = "Testing connection to Geoapify...";
+      box.classList.remove("hidden");
+
+      try {
+        const res = await fetch(`https://api.geoapify.com/v1/geocode/search?text=Jamison,%20PA&limit=1&apiKey=${encodeURIComponent(key)}`);
+        if (res.ok) {
+          box.className = "p-2.5 rounded-xl text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200";
+          box.textContent = "✓ Connected successfully! Click 'Save & Go Live' to start.";
+        } else {
+          let errBody = null;
+          try {
+            errBody = await res.json();
+          } catch (_) {
+            errBody = null;
+          }
+          box.className = "p-2.5 rounded-xl text-xs font-medium bg-rose-50 text-rose-800 border border-rose-200";
+          box.textContent = parseGeoapifyError(res, errBody, `key=${maskApiKey(key)}`);
+        }
+      } catch (err) {
+        box.className = "p-2.5 rounded-xl text-xs font-medium bg-rose-50 text-rose-800 border border-rose-200";
+        box.textContent = "Network error while reaching Geoapify.";
+      }
+    }
+
+    function fallbackToDemoMode() {
+      state.forceDemo = true;
+      document.getElementById("errorBanner").classList.add("hidden");
+      updateModeStatusUI();
+      updateMapTiles();
+      loadPlacesForCurrentState();
+      showToast("Switched to Demo Mode.");
+    }
+
+    // Categories & Chips UI
+    function renderCategories() {
+      document.getElementById("categoryTabs").innerHTML = CATEGORIES.map(cat => {
+        const active = !state.showingSavedOnly && state.categoryId === cat.id;
+        return `
+          <button
+            type="button"
+            onclick="selectCategory('${cat.id}')"
+            class="px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap border transition-all flex items-center gap-1.5 ${
+              active ? "bg-indigo-600 text-white border-indigo-600 shadow-sm" : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-indigo-50 hover:text-indigo-700"
+            }"
+          >
+            <span>${cat.icon}</span>
+            <span>${cat.label}</span>
+          </button>
+        `;
+      }).join("");
+    }
+
+    function selectCategory(catId) {
+      state.showingSavedOnly = false;
+      document.getElementById("activeViewBadge").classList.add("hidden");
+      state.categoryId = catId;
+      renderCategories();
+      loadPlacesForCurrentState();
+    }
+
+    function renderSpecChips() {
+      document.getElementById("specChipsRow").innerHTML =
+        `<span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mr-1 shrink-0">Specs:</span>` +
+        SPEC_CHIPS.map(chip => {
+          const active = state.selectedSpecs.includes(chip.id);
+          return `
+            <button
+              type="button"
+              onclick="toggleSpecChip('${chip.id}')"
+              class="px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap border transition-all ${
+                active ? "bg-emerald-600 text-white border-emerald-600 shadow-sm" : "bg-white text-slate-600 border-slate-200 hover:border-emerald-300 hover:text-emerald-700"
+              }"
+            >
+              ${active ? "✓ " : ""}${chip.label}
+            </button>
+          `;
+        }).join("");
+    }
+
+    function toggleSpecChip(specId) {
+      const idx = state.selectedSpecs.indexOf(specId);
+      if (idx === -1) state.selectedSpecs.push(specId);
+      else state.selectedSpecs.splice(idx, 1);
+      renderSpecChips();
+      applyFiltersAndRender();
+    }
+
+    function clearFilters() {
+      state.specQuery = "";
+      state.selectedSpecs = [];
+      state.showingSavedOnly = false;
+      document.getElementById("specInput").value = "";
+      document.getElementById("clearSpecBtn").classList.add("hidden");
+      document.getElementById("activeViewBadge").classList.add("hidden");
+      renderCategories();
+      renderSpecChips();
+      applyFiltersAndRender();
+    }
+
+    function toggleSavedOnlyView() {
+      state.showingSavedOnly = !state.showingSavedOnly;
+      document.getElementById("activeViewBadge").classList.toggle("hidden", !state.showingSavedOnly);
+      renderCategories();
+      applyFiltersAndRender();
+    }
+
+    function switchMobileView(view) {
+      const listPanel = document.getElementById("listPanel");
+      const mapPanel = document.getElementById("mapPanel");
+      const listBtn = document.getElementById("mobileListToggle");
+      const mapBtn = document.getElementById("mobileMapToggle");
+
+      if (view === "map") {
+        listPanel.classList.add("hidden");
+        mapPanel.classList.remove("hidden");
+        mapBtn.className = "flex-1 py-2 rounded-xl text-sm font-semibold transition-all bg-indigo-600 text-white shadow-sm";
+        listBtn.className = "flex-1 py-2 rounded-xl text-sm font-semibold transition-all bg-slate-100 text-slate-700 hover:bg-slate-200";
+        setTimeout(() => map.invalidateSize(), 120);
+      } else {
+        mapPanel.classList.add("hidden");
+        listPanel.classList.remove("hidden");
+        listBtn.className = "flex-1 py-2 rounded-xl text-sm font-semibold transition-all bg-indigo-600 text-white shadow-sm";
+        mapBtn.className = "flex-1 py-2 rounded-xl text-sm font-semibold transition-all bg-slate-100 text-slate-700 hover:bg-slate-200";
+      }
+    }
+
+    // Boot
+    document.addEventListener("DOMContentLoaded", () => {
+      renderCategories();
+      renderSpecChips();
+      updateModeStatusUI();
+      initMap();
+      loadPlacesForCurrentState();
+
+      document.getElementById("searchAreaBtn").addEventListener("click", () => {
+        geocodeAndSearch(document.getElementById("locationInput").value);
+      });
+      document.getElementById("locationInput").addEventListener("keydown", e => {
+        if (e.key === "Enter") geocodeAndSearch(e.target.value);
+      });
+      document.getElementById("geoBtn").addEventListener("click", useMyLocation);
+
+      const radiusSlider = document.getElementById("radiusSlider");
+      radiusSlider.addEventListener("input", e => {
+        state.radiusMiles = parseInt(e.target.value, 10);
+        document.getElementById("radiusValueLabel").textContent = `${state.radiusMiles} mi`;
+        updateCenterOverlay(true);
+      });
+      radiusSlider.addEventListener("change", () => loadPlacesForCurrentState());
+
+      const specInput = document.getElementById("specInput");
+      const clearSpecBtn = document.getElementById("clearSpecBtn");
+      specInput.addEventListener("input", e => {
+        state.specQuery = e.target.value;
+        clearSpecBtn.classList.toggle("hidden", !state.specQuery);
+        applyFiltersAndRender();
+      });
+      clearSpecBtn.addEventListener("click", () => {
+        specInput.value = "";
+        state.specQuery = "";
+        clearSpecBtn.classList.add("hidden");
+        applyFiltersAndRender();
+      });
+
+      document.getElementById("sortSelect").addEventListener("change", e => {
+        state.sortBy = e.target.value;
+        applyFiltersAndRender();
+      });
+
+      document.getElementById("savedTabBtnDesktop").addEventListener("click", toggleSavedOnlyView);
+      document.getElementById("savedTabBtnMobile").addEventListener("click", toggleSavedOnlyView);
+      document.getElementById("mobileListToggle").addEventListener("click", () => switchMobileView("list"));
+      document.getElementById("mobileMapToggle").addEventListener("click", () => switchMobileView("map"));
+
+      document.getElementById("searchThisAreaBtn").addEventListener("click", () => {
+        const c = map.getCenter();
+        state.centerLat = c.lat;
+        state.centerLng = c.lng;
+        state.locationLabel = "Map Area";
+        document.getElementById("locationInput").value = `${c.lat.toFixed(4)}, ${c.lng.toFixed(4)}`;
+        updateCenterOverlay(false);
+        loadPlacesForCurrentState();
+      });
+
+      document.getElementById("recenterBtn").addEventListener("click", () => updateCenterOverlay(true));
+      document.getElementById("detailModal").addEventListener("click", e => {
+        if (e.target.id === "detailModal") closeDetailModal();
+      });
+      document.getElementById("settingsModal").addEventListener("click", e => {
+        if (e.target.id === "settingsModal") closeSettingsModal();
+      });
+    });
+  </script>
+</body>
+</html>
